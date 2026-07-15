@@ -36,7 +36,10 @@ pip install -e ".[dev]"        # または pip install -r requirements.txt
 `configs/words_ja.txt`（母音＋日常語）。1 行 1 語。
 
 ### 2. クリップを撮る
-`data/raw/<word>/*.mp4` に単語ごとの短いクリップを置く（撮影ガイドは [`docs/recording.md`](docs/recording.md)）。
+```bash
+python -m lipreading.record --session s01 --clips 30   # 撮影ヘルパー（採番・保存先を自動化）
+```
+`data/raw/<word>/*.mp4` に単語ごとの短いクリップが溜まる（手動配置も可。撮影ガイドは [`docs/recording.md`](docs/recording.md)）。
 
 ### 3. 特徴を抽出
 ```bash

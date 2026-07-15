@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lipreading-jp"
-version = "0.2.0"
+version = "0.3.0"
 description = "日本語の読唇（単語レベル MVP）: MediaPipe 特徴 + 軽量 1D-CNN/BiGRU"
 readme = "README.md"
 license = { text = "MIT" }
@@ -19,8 +19,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["ruff>=0.6", "pytest>=8.0"]
+# record.py の日本語オーバーレイ用（無くても録画は可能: ターミナル表示で代替）。
+# 主依存にしない理由: Pillow が無くても録画自体は成立し、環境によっては
+# CJK フォント自体が無く Pillow を入れても効かないため（ゲート1レビューで確定）。
+record = ["pillow>=10.0"]
 
 [project.scripts]
+lipreading-record = "lipreading.record:main"
 lipreading-extract = "lipreading.extract:main"
 lipreading-train = "lipreading.train:main"
 lipreading-eval = "lipreading.eval:main"
