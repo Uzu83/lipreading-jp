@@ -25,10 +25,13 @@ data/raw/
 ファイル名の採番・命名規約・保存先を自動化する。手動でファイルを並べる必要はない。
 
 ```bash
-pip install -e ".[record]"   # 映像内の日本語表示用に Pillow を入れる（無くても動く）
+pip install -e ".[record]"   # 日本語表示用に Pillow を入れる（無くても動く。uv 製 venv では uv pip を使う）
 python -m lipreading.record --session s01 --clips 30              # 全語を巡回
 python -m lipreading.record --session s02 --only あ,い,う,え,お    # 母音だけ（再撮影にも）
 ```
+
+初回はターミナルアプリにカメラ権限の許可を求められる（拒否すると「カメラ 0 を開けません」で終了する。
+システム設定 > プライバシーとセキュリティ > カメラ から許可して再実行）。
 
 - キー操作: `SPACE`=カウントダウン→録画 / `r`=直前を不採用 / `n`=次の語 / `q`=終了
 - `--clips` は**語あたりの合計目標本数**。既に 12 本あれば残り 18 本だけ撮る。

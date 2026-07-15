@@ -25,10 +25,21 @@
 
 ## セットアップ
 
+**Python 3.10 以上が必要**（macOS 標準の `python3` は 3.9 のことがあり、その場合そのままでは入りません）。
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"        # または pip install -r requirements.txt
+# uv がある場合（推奨。Python 3.12 も自動で用意される）
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -e ".[dev,record]"
+
+# 標準ツールの場合（python3 が 3.10+ であること。`python` ではなく `python3`）
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,record]"
 ```
+
+- `[record]` は撮影ヘルパーの日本語オーバーレイ用（Pillow）。学習・推論だけなら `[dev]` のみで可。
+- 注意: **uv で作った venv には pip が入っていない**。その venv では `pip ...` ではなく `uv pip ...` を使うこと。
+- 以降のコマンド例の `python` は「venv を activate した状態」を前提とする（venv 内には `python` が生える）。
 
 ## 使い方
 
