@@ -1,10 +1,13 @@
 """動画クリップから口唇ランドマーク系列を抽出して .npz に保存する。
 
 入力レイアウト:  data/raw/<word>/<clip>.mp4
-出力:            data/processed/<word>/<clip>.npz   （key="feat": (T, FEATURE_DIM)）
+出力:            data/processed/<word>/<clip>.npz   （key="feat": (T, FEATURE_DIM),
+                                                       key="version": 特徴バージョン）
                  data/processed/labels.json          （word ↔ index の対応）
 
 MediaPipe FaceMesh でフレームごとに唇 40 点を取り、話者不変に正規化して系列化する。
+正規化の中身（平行移動・回転・スケール、ピクセル座標前提）は landmarks.py に集約
+してある — ここでは座標変換を書かないこと（infer.py と実装がズレる事故防止）。
 """
 
 from __future__ import annotations
@@ -15,14 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .landmarks import (
-    FEATURE_DIM,
-    LEFT_EYE_CORNER,
-    LIP_LANDMARKS,
-    RIGHT_EYE_CORNER,
-    flatten_feature,
-    normalize_lip_points,
-)
+from .landmarks import FEATURE_DIM, FEATURE_VERSION, lip_feature_from_face_landmarks
 
 
 def extract_clip(video_path: Path, face_mesh) -> np.ndarray:
@@ -36,15 +32,18 @@ def extract_clip(video_path: Path, face_mesh) -> np.ndarray:
             ok, frame = cap.read()
             if not ok:
                 break
+            # frame.shape = (H, W, 3)。ピクセル座標への復元に W/H が必要
+            # （MediaPipe の正規化座標のままだとアスペクト比で歪む。landmarks.py 参照）。
+            h, w = frame.shape[:2]
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             result = face_mesh.process(rgb)
             if not result.multi_face_landmarks:
                 continue
             lm = result.multi_face_landmarks[0].landmark
-            pts = np.array([[lm[i].x, lm[i].y] for i in LIP_LANDMARKS], dtype=np.float32)
-            eye_l = np.array([lm[LEFT_EYE_CORNER].x, lm[LEFT_EYE_CORNER].y], dtype=np.float32)
-            eye_r = np.array([lm[RIGHT_EYE_CORNER].x, lm[RIGHT_EYE_CORNER].y], dtype=np.float32)
-            feats.append(flatten_feature(normalize_lip_points(pts, eye_l, eye_r)))
+            feat = lip_feature_from_face_landmarks(lm, w, h)
+            if feat is None:  # 縮退した検出（顔が小さすぎる等）は顔未検出と同じ扱いで捨てる
+                continue
+            feats.append(feat)
     finally:
         cap.release()
 
@@ -85,12 +84,13 @@ def main() -> None:
             if feat.shape[0] == 0:
                 print(f"[skip] 顔を検出できず: {clip}")
                 continue
-            np.savez_compressed(out_dir / f"{clip.stem}.npz", feat=feat)
+            # version を必ず埋める（dataset / eval が照合する。landmarks.py の不変条件）。
+            np.savez_compressed(out_dir / f"{clip.stem}.npz", feat=feat, version=FEATURE_VERSION)
             total += 1
             print(f"[ok] {clip}  ->  {feat.shape}")
 
     face_mesh.close()
-    print(f"完了: {total} クリップ / {len(words)} 単語 -> {args.output}")
+    print(f"完了: {total} クリップ / {len(words)} 単語 -> {args.output}  (特徴 v{FEATURE_VERSION})")
 
 
 if __name__ == "__main__":
