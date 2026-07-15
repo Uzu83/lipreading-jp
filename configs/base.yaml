@@ -1,6 +1,11 @@
 # 学習設定。単語レベル MVP の既定値。
 seq_len: 32       # 各クリップを固定長 32 フレームにリサンプル
 batch_size: 16
+hidden: 128       # モデルの隠れ次元。checkpoint に保存され再ロード時に復元される
 epochs: 40
 lr: 0.001
-val_split: 0.2
+val_split: 0.2    # クラス毎に確保される（層化分割。splits.py 参照）
+seed: 42          # 分割・拡張・torch 初期化の共通 seed（再現性のため固定）
+augment: true     # 学習時データ拡張（augment.py）。val には掛からない。
+                  # 拡張の強度を変えたいときは augment.py の既定値ではなく
+                  # まずここを false にして素の性能と比較してから調整する。

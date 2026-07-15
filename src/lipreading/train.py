@@ -12,14 +12,19 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader, Subset
 
 from .dataset import LipDataset
+from .landmarks import FEATURE_VERSION
 from .model import LipWordClassifier
+from .splits import stratified_split_indices
 
 
 def load_config(path: Path | None) -> dict:
-    cfg = {"seq_len": 32, "batch_size": 16, "epochs": 40, "lr": 1e-3, "val_split": 0.2}
+    cfg = {
+        "seq_len": 32, "batch_size": 16, "epochs": 40, "lr": 1e-3, "val_split": 0.2,
+        "seed": 42, "augment": True, "hidden": 128,
+    }
     if path and path.exists():
         import yaml  # 遅延 import
 
@@ -46,6 +51,43 @@ def run_epoch(model, loader, criterion, optimizer, device) -> tuple[float, float
     return total_loss / max(n, 1), correct / max(n, 1)
 
 
+def build_loaders(data_dir: Path, cfg: dict) -> tuple[DataLoader, DataLoader, LipDataset]:
+    """層化分割で train/val の DataLoader を作る（テストからも呼べるよう関数化）。
+
+    データ拡張は学習側にしか掛けてはいけないため、同じディレクトリから
+    augment だけ違う **2 つの Dataset インスタンス**を作り、それぞれを層化分割の
+    インデックスで Subset する。1 インスタンスを共有すると val にも拡張が掛かり、
+    検証精度が実性能とズレる（静かに壊れて気づけない類のバグ）。
+    """
+    ds_train_full = LipDataset(data_dir, seq_len=cfg["seq_len"],
+                               augment=cfg["augment"], aug_seed=cfg["seed"])
+    ds_val_full = LipDataset(data_dir, seq_len=cfg["seq_len"], augment=False)
+    if len(ds_train_full) == 0:
+        raise SystemExit("学習データが空です。先に extract.py で特徴を作ってください。")
+    if ds_train_full.num_classes < 2:
+        raise SystemExit("クラスが 2 未満です。data/<word>/ を 2 語以上用意してください。")
+
+    # random_split ではなく層化分割（少数データで val からクラスが欠けるため。splits.py 参照）。
+    labels = [label for _, label in ds_train_full.samples]
+    train_idx, val_idx = stratified_split_indices(labels, cfg["val_split"], seed=cfg["seed"])
+    if val_idx.size == 0:
+        # 全クラスが 1 件だと層化分割は val を空にする（1 件クラスは train 優先の仕様）。
+        # 黙って進めると val acc が常に 0.0 → best_acc(初期値0.0) との >= 比較が毎 epoch
+        # 成立し、「一度も検証していないモデル」が best.pt として正常保存されてしまう。
+        raise SystemExit("検証データを確保できません。各語に最低 2 クリップ用意してください。")
+
+    # drop_last の条件: BatchNorm1d は学習モードでバッチ 1 件だと分散が計算できず
+    # クラッシュする（"Expected more than 1 value per channel"）。端数バッチが 1 件に
+    # なる場合だけ切り捨てる。データが少なく全体が 1 バッチしかないときは切り捨てない
+    # （学習データが空になる方が致命的）。val は eval モード（running stats 使用）なので不要。
+    drop_last = (len(train_idx) % cfg["batch_size"] == 1) and (len(train_idx) > cfg["batch_size"])
+
+    train_loader = DataLoader(Subset(ds_train_full, train_idx.tolist()),
+                              batch_size=cfg["batch_size"], shuffle=True, drop_last=drop_last)
+    val_loader = DataLoader(Subset(ds_val_full, val_idx.tolist()), batch_size=cfg["batch_size"])
+    return train_loader, val_loader, ds_train_full
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="口唇単語分類の学習")
     ap.add_argument("--data", type=Path, default=Path("data/processed"))
@@ -54,20 +96,15 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = load_config(args.config)
+    torch.manual_seed(cfg["seed"])
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device={device}  config={cfg}")
 
-    ds = LipDataset(args.data, seq_len=cfg["seq_len"])
-    if len(ds) == 0:
-        raise SystemExit("学習データが空です。先に extract.py で特徴を作ってください。")
+    train_loader, val_loader, ds = build_loaders(args.data, cfg)
+    print(f"train={len(train_loader.dataset)}  val={len(val_loader.dataset)}  "
+          f"classes={ds.num_classes}  (特徴 v{FEATURE_VERSION})")
 
-    n_val = max(1, int(len(ds) * cfg["val_split"]))
-    n_train = len(ds) - n_val
-    train_ds, val_ds = random_split(ds, [n_train, n_val], generator=torch.Generator().manual_seed(42))
-    train_loader = DataLoader(train_ds, batch_size=cfg["batch_size"], shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=cfg["batch_size"])
-
-    model = LipWordClassifier(ds.num_classes).to(device)
+    model = LipWordClassifier(ds.num_classes, hidden=cfg["hidden"]).to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
 
@@ -79,7 +116,14 @@ def main() -> None:
         print(f"[{epoch:3d}] train loss={tr_loss:.3f} acc={tr_acc:.3f} | val loss={va_loss:.3f} acc={va_acc:.3f}")
         if va_acc >= best_acc:
             best_acc = va_acc
-            torch.save({"model": model.state_dict(), "label_map": ds.label_map, "seq_len": cfg["seq_len"]}, args.out / "best.pt")
+            # feature_version を必ず埋める（infer/eval が照合する。landmarks.py の不変条件）。
+            # hidden も必須 — 無いと再ロード時に shape 不一致になる（eval.load_checkpoint 参照）。
+            torch.save(
+                {"model": model.state_dict(), "label_map": ds.label_map,
+                 "seq_len": cfg["seq_len"], "feature_version": FEATURE_VERSION,
+                 "hidden": cfg["hidden"]},
+                args.out / "best.pt",
+            )
     (args.out / "metrics.json").write_text(json.dumps({"best_val_acc": best_acc}, indent=2))
     print(f"完了: best_val_acc={best_acc:.3f} -> {args.out / 'best.pt'}")
 

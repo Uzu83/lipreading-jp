@@ -5,6 +5,7 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:  # torch 入り smoke ジョブの手動起動用（下の smoke ジョブ参照）
 
 jobs:
   lint:
@@ -20,3 +21,21 @@ jobs:
         run: python -m compileall src
       - name: 純粋ロジックのテスト（torch/mediapipe 不要）
         run: PYTHONPATH=src pytest tests -q
+
+  # torch 入りの end-to-end スモーク（tests/test_train_smoke.py）。
+  # 常時 CI に入れない理由: torch のインストールが重く PR ループを遅くするため。
+  # 通常ジョブでは importorskip で自動 skip される。常時 skip のテストは腐るので、
+  # 学習まわりを変えたら手動起動（Actions タブ → Run workflow）するか、
+  # ローカルの torch 入り venv で `pytest tests -q` を回すこと。
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install numpy pyyaml pytest
+      - name: torch は CPU 版を明示（CUDA 版のダウンロードは巨大で不要）
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: PYTHONPATH=src pytest tests -q
