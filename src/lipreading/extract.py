@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .fsutil import visible_glob
 from .landmarks import FEATURE_DIM, FEATURE_VERSION, lip_feature_from_face_landmarks
 
 
@@ -68,7 +69,13 @@ def main() -> None:
         min_tracking_confidence=0.5,
     )
 
-    words = sorted(p.name for p in args.input.iterdir() if p.is_dir())
+    # "_"・"." 始まりは語として扱わない（record.py の _rejected 退避先や隠しフォルダを
+    # 誤って 1 クラスとして学習してしまう事故の防止。語ディレクトリ内の _rejected は
+    # 下の glob が非再帰なのでもともと見えない）。
+    words = sorted(
+        p.name for p in args.input.iterdir()
+        if p.is_dir() and not p.name.startswith(("_", "."))
+    )
     label_map = {w: i for i, w in enumerate(words)}
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "labels.json").write_text(
@@ -79,7 +86,9 @@ def main() -> None:
     for word in words:
         out_dir = args.output / word
         out_dir.mkdir(parents=True, exist_ok=True)
-        for clip in sorted((args.input / word).glob("*.mp4")):
+        # visible_glob 必須: 素の pathlib.glob は録画途中の .rec_*.mp4（record.py の
+        # 一時ファイル）や macOS の ._* まで拾ってしまう（fsutil.py 参照）。
+        for clip in visible_glob(args.input / word, "*.mp4"):
             feat = extract_clip(clip, face_mesh)
             if feat.shape[0] == 0:
                 print(f"[skip] 顔を検出できず: {clip}")

@@ -19,6 +19,7 @@ import torch
 from torch.utils.data import Dataset
 
 from .augment import augment_sequence
+from .fsutil import visible_glob
 from .landmarks import FEATURE_DIM, FEATURE_VERSION
 from .sequence import resample_sequence
 
@@ -48,7 +49,9 @@ class LipDataset(Dataset):
         )
         self.samples: list[tuple[Path, int]] = []
         for word, label in self.label_map.items():
-            for npz in sorted((self.root / word).glob("*.npz")):
+            # visible_glob 必須: 素の pathlib.glob は macOS の AppleDouble（._*.npz、
+            # 外付けドライブで自動生成）まで拾い、np.load がクラッシュする（fsutil.py 参照）。
+            for npz in visible_glob(self.root / word, "*.npz"):
                 self.samples.append((npz, label))
         self._validate_files()
 
