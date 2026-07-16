@@ -17,13 +17,13 @@ from torch.utils.data import DataLoader, Subset
 from .dataset import LipDataset
 from .landmarks import FEATURE_VERSION
 from .model import LipWordClassifier
-from .splits import stratified_split_indices
+from .splits import resolve_split, session_of
 
 
 def load_config(path: Path | None) -> dict:
     cfg = {
         "seq_len": 32, "batch_size": 16, "epochs": 40, "lr": 1e-3, "val_split": 0.2,
-        "seed": 42, "augment": True, "hidden": 128,
+        "seed": 42, "augment": True, "hidden": 128, "split": "auto",
     }
     if path and path.exists():
         import yaml  # 遅延 import
@@ -67,9 +67,22 @@ def build_loaders(data_dir: Path, cfg: dict) -> tuple[DataLoader, DataLoader, Li
     if ds_train_full.num_classes < 2:
         raise SystemExit("クラスが 2 未満です。data/<word>/ を 2 語以上用意してください。")
 
-    # random_split ではなく層化分割（少数データで val からクラスが欠けるため。splits.py 参照）。
+    # 分割の意思決定は splits.resolve_split に一任する（判定ロジックを train.py に置かない。
+    # torch を引く train.py は通常 CI でテストできないため。splits.py 参照）。
+    # ファイル名 <語>_<session>_<連番> から session を復元し、セッション単位 leave-session-out
+    # と層化フォールバックを自動選択する（split: auto / session / clip）。
     labels = [label for _, label in ds_train_full.samples]
-    train_idx, val_idx = stratified_split_indices(labels, cfg["val_split"], seed=cfg["seed"])
+    sessions = [session_of(path.stem) for path, _ in ds_train_full.samples]
+    mode = cfg.get("split", "auto")  # cfg.get 必須: split キー無しの dict を渡すテストがある。
+    try:
+        split = resolve_split(labels, sessions, mode, cfg["val_split"], seed=cfg["seed"])
+    except ValueError as e:
+        raise SystemExit(str(e))  # 引数不正・分割不能は即死（メッセージはそのまま）。
+    for w in split.warnings:
+        print(f"[warn] {w}")
+    print(f"split: method={split.method}  val_sessions={split.val_sessions}  "
+          f"train={split.train_idx.size}  val={split.val_idx.size}")
+    train_idx, val_idx = split.train_idx, split.val_idx
     if val_idx.size == 0:
         # 全クラスが 1 件だと層化分割は val を空にする（1 件クラスは train 優先の仕様）。
         # 黙って進めると val acc が常に 0.0 → best_acc(初期値0.0) との >= 比較が毎 epoch
