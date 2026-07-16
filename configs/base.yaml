@@ -5,6 +5,13 @@ hidden: 128       # モデルの隠れ次元。checkpoint に保存され再ロ�
 epochs: 40
 lr: 0.001
 val_split: 0.2    # クラス毎に確保される（層化分割。splits.py 参照）
+split: auto       # train/val 分割の方式（splits.resolve_split）。
+                  #   auto    = 2 セッション以上あればセッション単位 leave-session-out、
+                  #             無ければ層化フォールバック（既定。まず auto でよい）
+                  #   session = セッション分割を強制（不可能なら停止）
+                  #   clip    = 常に従来の層化分割（セッション情報を無視）
+                  # セッション分割が既定で効く条件: ファイル名が <語>_<session>_<連番>
+                  # で、有効セッションが 2〜15 個あること（record.py が命名を強制）。
 seed: 42          # 分割・拡張・torch 初期化の共通 seed（再現性のため固定）
 augment: true     # 学習時データ拡張（augment.py）。val には掛からない。
                   # 拡張の強度を変えたいときは augment.py の既定値ではなく

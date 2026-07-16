@@ -7,8 +7,10 @@
 混同行列で見て、撮り直し・語彙の入れ替え・拡張強度の調整に繋げる。
 
 【注意】--data に学習時と同じディレクトリを渡すと、学習時の val を含む「見たデータ」
-への評価になる（= テストではない）。正しくは撮影セッションを分けた未見データを渡す。
-将来的には train/val/test 3 分割 or セッション単位 CV に移行する（splits.py の地雷コメント参照）。
+への評価になる（= テストではない）。train 側は既にセッション単位 leave-session-out に
+対応済み（splits.resolve_split）だが、それは学習内の train/val 分割であって eval とは別。
+eval に渡すデータは依然として撮影セッションを分けた未見データが望ましい。将来的には
+train/val/test 3 分割 or セッション単位 CV に移行する（splits.py のコメント参照）。
 """
 
 from __future__ import annotations
